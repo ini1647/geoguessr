@@ -1,31 +1,383 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>GeoGuessr-like Game</title>
-    <style>
-        body {
-            font-family: Arial, sans-serif;
-            text-align: center;
-            padding: 50px;
-        }
-        #game-container {
-            margin-top: 20px;
-        }
-    </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>World Guess Game</title>
+
+<link
+  rel="stylesheet"
+  href="https://unpkg.com/leaflet/dist/leaflet.css"
+/>
+
+<style>
+body{
+    margin:0;
+    font-family:Arial, sans-serif;
+    background:#111;
+    color:white;
+    text-align:center;
+}
+
+#menu, #game, #leaderboard{
+    padding:20px;
+}
+
+input, select, button{
+    padding:10px;
+    margin:5px;
+    border:none;
+    border-radius:5px;
+}
+
+button{
+    cursor:pointer;
+    background:#00aaff;
+    color:white;
+    font-weight:bold;
+}
+
+#map{
+    height:500px;
+    width:90%;
+    margin:auto;
+    border-radius:10px;
+}
+
+#info{
+    margin:15px;
+    font-size:18px;
+}
+
+.playerBox{
+    background:#222;
+    padding:10px;
+    margin:5px auto;
+    width:300px;
+    border-radius:10px;
+}
+
+.hidden{
+    display:none;
+}
+</style>
 </head>
 <body>
-    <h1>Welcome to the GeoGuessr-like Game!</h1>
-    <div id="game-container">
-        <!-- Game content will go here -->
+
+<div id="menu">
+    <h1>🌍 World Guess Game</h1>
+
+    <div>
+        <label>Players:</label>
+        <input type="number" id="players" value="2" min="2" max="10">
     </div>
-    <script>
-        // Basic JavaScript to get started
-        document.addEventListener('DOMContentLoaded', () => {
-            // Placeholder for game logic
-            console.log('Game is ready!');
+
+    <div>
+        <label>Rounds:</label>
+        <input type="number" id="rounds" value="5" min="1" max="20">
+    </div>
+
+    <div>
+        <label>Time Per Round (seconds):</label>
+        <input type="number" id="time" value="20" min="5" max="120">
+    </div>
+
+    <div>
+        <label>Game Mode:</label>
+        <select id="mode">
+            <option value="classic">Classic</option>
+            <option value="elimination">Elimination</option>
+        </select>
+    </div>
+
+    <button onclick="startGame()">Start Game</button>
+</div>
+
+<div id="game" class="hidden">
+    <h2 id="roundText"></h2>
+    <h3 id="turnText"></h3>
+
+    <div id="info">
+        ⏰ Time Left: <span id="timer">0</span>
+    </div>
+
+    <div id="map"></div>
+
+    <button onclick="submitGuess()">Submit Guess</button>
+</div>
+
+<div id="leaderboard" class="hidden">
+    <h1>🏆 Leaderboard</h1>
+    <div id="scores"></div>
+    <button onclick="location.reload()">Play Again</button>
+</div>
+
+<script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+
+<script>
+const locations = [
+    {name:"New York", lat:40.7128, lng:-74.0060},
+    {name:"London", lat:51.5074, lng:-0.1278},
+    {name:"Tokyo", lat:35.6762, lng:139.6503},
+    {name:"Paris", lat:48.8566, lng:2.3522},
+    {name:"Sydney", lat:-33.8688, lng:151.2093},
+    {name:"Rio de Janeiro", lat:-22.9068, lng:-43.1729},
+    {name:"Cape Town", lat:-33.9249, lng:18.4241},
+    {name:"Moscow", lat:55.7558, lng:37.6173},
+    {name:"Dubai", lat:25.2048, lng:55.2708},
+    {name:"Toronto", lat:43.6532, lng:-79.3832},
+    {name:"Mexico City", lat:19.4326, lng:-99.1332},
+    {name:"Berlin", lat:52.52, lng:13.405},
+    {name:"Rome", lat:41.9028, lng:12.4964},
+    {name:"Beijing", lat:39.9042, lng:116.4074},
+    {name:"Mumbai", lat:19.0760, lng:72.8777}
+];
+
+let map;
+let marker;
+let currentLocation;
+let currentRound = 1;
+let currentPlayer = 0;
+let timer;
+let timeLeft;
+
+let totalRounds;
+let roundTime;
+let mode;
+
+let players = [];
+
+function startGame(){
+    const playerCount = parseInt(document.getElementById("players").value);
+    totalRounds = parseInt(document.getElementById("rounds").value);
+    roundTime = parseInt(document.getElementById("time").value);
+    mode = document.getElementById("mode").value;
+
+    players = [];
+
+    for(let i=1;i<=playerCount;i++){
+        players.push({
+            name:"Player " + i,
+            score:0,
+            eliminated:false
         });
-    </script>
+    }
+
+    document.getElementById("menu").classList.add("hidden");
+    document.getElementById("game").classList.remove("hidden");
+
+    initMap();
+    nextTurn();
+}
+
+function initMap(){
+    map = L.map('map').setView([20,0], 2);
+
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{
+        attribution:'© OpenStreetMap contributors'
+    }).addTo(map);
+
+    map.on('click', function(e){
+        if(marker){
+            map.removeLayer(marker);
+        }
+
+        marker = L.marker(e.latlng).addTo(map);
+    });
+}
+
+function nextTurn(){
+
+    if(checkGameOver()){
+        endGame();
+        return;
+    }
+
+    if(currentRound > totalRounds && mode === "classic"){
+        endGame();
+        return;
+    }
+
+    while(players[currentPlayer] && players[currentPlayer].eliminated){
+        currentPlayer++;
+        if(currentPlayer >= players.length){
+            currentPlayer = 0;
+            currentRound++;
+        }
+    }
+
+    if(currentPlayer >= players.length){
+        currentPlayer = 0;
+        currentRound++;
+
+        if(mode === "classic" && currentRound > totalRounds){
+            endGame();
+            return;
+        }
+    }
+
+    document.getElementById("roundText").innerText =
+        "Round " + currentRound + " / " + totalRounds;
+
+    document.getElementById("turnText").innerText =
+        players[currentPlayer].name + "'s Turn";
+
+    currentLocation =
+        locations[Math.floor(Math.random()*locations.length)];
+
+    alert(
+        players[currentPlayer].name +
+        ": Find " + currentLocation.name
+    );
+
+    if(marker){
+        map.removeLayer(marker);
+        marker = null;
+    }
+
+    startTimer();
+}
+
+function startTimer(){
+    clearInterval(timer);
+
+    timeLeft = roundTime;
+    document.getElementById("timer").innerText = timeLeft;
+
+    timer = setInterval(()=>{
+        timeLeft--;
+        document.getElementById("timer").innerText = timeLeft;
+
+        if(timeLeft <= 0){
+            clearInterval(timer);
+            submitGuess();
+        }
+    },1000);
+}
+
+function submitGuess(){
+
+    clearInterval(timer);
+
+    if(!marker){
+        alert("No guess placed!");
+        return;
+    }
+
+    const guess = marker.getLatLng();
+
+    const distance = getDistance(
+        guess.lat,
+        guess.lng,
+        currentLocation.lat,
+        currentLocation.lng
+    );
+
+    let points = Math.max(0, Math.floor(5000 - distance));
+
+    players[currentPlayer].score += points;
+
+    alert(
+        players[currentPlayer].name +
+        "\nDistance: " + Math.floor(distance) + " km" +
+        "\nPoints: " + points
+    );
+
+    currentPlayer++;
+
+    if(currentPlayer >= players.length){
+
+        if(mode === "elimination"){
+            eliminateLowest();
+        }
+
+        currentPlayer = 0;
+        currentRound++;
+    }
+
+    nextTurn();
+}
+
+function eliminateLowest(){
+
+    let activePlayers =
+        players.filter(p=>!p.eliminated);
+
+    if(activePlayers.length <= 1){
+        return;
+    }
+
+    let lowest = activePlayers[0];
+
+    for(let p of activePlayers){
+        if(p.score < lowest.score){
+            lowest = p;
+        }
+    }
+
+    lowest.eliminated = true;
+
+    alert(lowest.name + " has been eliminated!");
+}
+
+function checkGameOver(){
+
+    if(mode === "classic"){
+        return false;
+    }
+
+    let active =
+        players.filter(p=>!p.eliminated);
+
+    return active.length <= 1;
+}
+
+function endGame(){
+
+    document.getElementById("game").classList.add("hidden");
+    document.getElementById("leaderboard").classList.remove("hidden");
+
+    players.sort((a,b)=>b.score-a.score);
+
+    let html = "";
+
+    players.forEach((p,index)=>{
+
+        html += `
+        <div class="playerBox">
+            <h2>#${index+1} ${p.name}</h2>
+            <p>Score: ${p.score}</p>
+            ${p.eliminated ? "<p>❌ Eliminated</p>" : ""}
+        </div>
+        `;
+    });
+
+    document.getElementById("scores").innerHTML = html;
+}
+
+function getDistance(lat1, lon1, lat2, lon2){
+
+    const R = 6371;
+
+    const dLat = deg2rad(lat2-lat1);
+    const dLon = deg2rad(lon2-lon1);
+
+    const a =
+        Math.sin(dLat/2) * Math.sin(dLat/2) +
+        Math.cos(deg2rad(lat1)) *
+        Math.cos(deg2rad(lat2)) *
+        Math.sin(dLon/2) *
+        Math.sin(dLon/2);
+
+    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+
+    return R * c;
+}
+
+function deg2rad(deg){
+    return deg * (Math.PI/180);
+}
+</script>
+
 </body>
 </html>
